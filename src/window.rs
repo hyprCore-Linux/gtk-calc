@@ -29,6 +29,8 @@ pub struct CalcWindow {
     base_label: gtk::Label,
     bit_label: gtk::Label,
     mode_button: gtk::MenuButton,
+    #[allow(dead_code)]
+    reveal_menubar: gtk_theme::RevealMenubar,
 }
 
 impl CalcWindow {
@@ -116,26 +118,6 @@ impl CalcWindow {
         mode_button.set_menu_model(Some(&mode_model));
         mode_icons.bind_menu_button(&mode_button);
 
-        // Compact header: Undo | mode (title) | history + menu
-        let header = gtk::HeaderBar::new();
-        gtk_theme::prepare_headerbar(&header);
-        header.set_title_widget(Some(&mode_button));
-
-        let undo_btn = gtk_theme::labeled_button("edit-undo-symbolic", "Undo");
-        undo_btn.set_tooltip_text(Some("Undo (Ctrl+Z)"));
-        undo_btn.set_action_name(Some("win.undo"));
-        undo_btn.add_css_class("flat");
-        header.pack_start(&undo_btn);
-
-        let hist_btn = gtk::ToggleButton::new();
-        hist_btn.set_icon_name("document-open-recent-symbolic");
-        hist_btn.set_tooltip_text(Some("History"));
-        hist_btn.add_css_class("flat");
-        header.pack_end(&hist_btn);
-
-        let menu_button = build_menu_button();
-        header.pack_end(&menu_button);
-
         let (default_w, default_h) = match cfg.mode {
             CalcMode::Basic | CalcMode::Keyboard => {
                 // Migrate away from the old 420×560 default toward a compact portrait.
@@ -160,6 +142,31 @@ impl CalcWindow {
             .default_width(default_w)
             .default_height(default_h)
             .build();
+        // Compact header: GTK Calc + hamburger menubar | Undo | ... | mode + history
+        let header = gtk::HeaderBar::new();
+        let (menu_model, menu_icons) = build_menu_model();
+        let reveal_menubar = gtk_theme::install_reveal_menubar(
+            &header,
+            &window,
+            "GTK Calc",
+            &menu_model,
+            Some(&menu_icons),
+        );
+
+        let undo_btn = gtk_theme::labeled_button("edit-undo-symbolic", "Undo");
+        undo_btn.set_tooltip_text(Some("Undo (Ctrl+Z)"));
+        undo_btn.set_action_name(Some("win.undo"));
+        undo_btn.add_css_class("flat");
+        header.pack_start(&undo_btn);
+        reveal_menubar.pack_controls(&header);
+
+        let hist_btn = gtk::ToggleButton::new();
+        hist_btn.set_icon_name("document-open-recent-symbolic");
+        hist_btn.set_tooltip_text(Some("History"));
+        hist_btn.add_css_class("flat");
+        header.pack_end(&hist_btn);
+        header.pack_end(&mode_button);
+
         window.set_titlebar(Some(&header));
         window.set_child(Some(&main_box));
 
@@ -177,6 +184,7 @@ impl CalcWindow {
             base_label,
             bit_label,
             mode_button,
+            reveal_menubar,
         });
 
         cw.pads.set_mode(cfg.mode.as_str());
@@ -640,7 +648,7 @@ fn show_history_copy_menu(
     });
 }
 
-fn build_menu_button() -> gtk::MenuButton {
+fn build_menu_model() -> (gio::Menu, gtk_theme::IconMenu) {
     let menu = gio::Menu::new();
     let mut icons = gtk_theme::IconMenu::new();
 
@@ -649,39 +657,28 @@ fn build_menu_button() -> gtk::MenuButton {
     angle.append(Some("Degrees"), Some("win.angle-degrees"));
     angle.append(Some("Radians"), Some("win.angle-radians"));
     angle.append(Some("Gradians"), Some("win.angle-gradians"));
-    icons.append_submenu(
-        &menu,
-        "Angle Unit",
-        &angle,
-        "preferences-system-symbolic",
-    );
+    icons.append_submenu(&menu, "_Angle", &angle, "preferences-system-symbolic");
 
     let base = gio::Menu::new();
     base.append(Some("Binary"), Some("win.base-2"));
     base.append(Some("Octal"), Some("win.base-8"));
     base.append(Some("Decimal"), Some("win.base-10"));
     base.append(Some("Hexadecimal"), Some("win.base-16"));
-    icons.append_submenu(
-        &menu,
-        "Number Base",
-        &base,
-        "format-justify-fill-symbolic",
-    );
+    icons.append_submenu(&menu, "_Base", &base, "format-justify-fill-symbolic");
 
     let word = gio::Menu::new();
     word.append(Some("8-bit"), Some("win.word-8"));
     word.append(Some("16-bit"), Some("win.word-16"));
     word.append(Some("32-bit"), Some("win.word-32"));
     word.append(Some("64-bit"), Some("win.word-64"));
-    icons.append_submenu(&menu, "Word Size", &word, "view-list-symbolic");
+    icons.append_submenu(&menu, "_Word", &word, "view-list-symbolic");
 
     gtk_theme::append_profile_menu(&menu, "win.theme");
-    icons.append_action(&menu, "Keyboard Shortcuts", "app.shortcuts");
-    icons.append_action(&menu, "About", "app.about");
 
-    let btn = gtk::MenuButton::new();
-    btn.set_icon_name("open-menu-symbolic");
-    btn.set_menu_model(Some(&menu));
-    icons.bind_menu_button(&btn);
-    btn
+    let help = gio::Menu::new();
+    icons.append_action(&help, "Keyboard Shortcuts", "app.shortcuts");
+    icons.append_action(&help, "About", "app.about");
+    icons.append_submenu(&menu, "_Help", &help, "help-about-symbolic");
+
+    (menu, icons)
 }
