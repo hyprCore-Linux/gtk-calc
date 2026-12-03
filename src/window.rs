@@ -14,14 +14,17 @@ use crate::buttons::{BtnAction, ButtonPads};
 use crate::config::{self, Config};
 use crate::engine::{format_bits, AngleUnit, CalcMode};
 use crate::equation::Equation;
+use crate::history;
 
 pub struct CalcWindow {
     pub window: gtk::ApplicationWindow,
-    equation: RefCell<Equation>,
+    equation: Rc<RefCell<Equation>>,
     display: gtk::Entry,
     info_label: gtk::Label,
     history_list: gtk::ListBox,
+    history_search: gtk::SearchEntry,
     history_revealer: gtk::Revealer,
+    history_toggle: gtk::ToggleButton,
     pads: ButtonPads,
     mode: RefCell<CalcMode>,
     status_bar: gtk::Box,
@@ -54,17 +57,31 @@ impl CalcWindow {
         history_list.set_selection_mode(gtk::SelectionMode::None);
         history_list.add_css_class("history-view");
 
+        let history_search = gtk::SearchEntry::new();
+        history_search.set_placeholder_text(Some("Search history…"));
+        history_search.set_hexpand(true);
+        history_search.set_margin_start(4);
+        history_search.set_margin_end(4);
+        history_search.set_margin_top(2);
+        history_search.set_margin_bottom(2);
+
         let history_scroll = gtk::ScrolledWindow::builder()
             .child(&history_list)
-            .max_content_height(120)
+            .min_content_height(160)
+            .max_content_height(280)
             .propagate_natural_height(true)
             .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::Automatic)
             .build();
         history_scroll.add_css_class("gtk-content");
 
+        let history_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        history_box.append(&history_search);
+        history_box.append(&history_scroll);
+
         let history_revealer = gtk::Revealer::new();
         history_revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
-        history_revealer.set_child(Some(&history_scroll));
+        history_revealer.set_child(Some(&history_box));
         history_revealer.set_reveal_child(false);
 
         let display_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -172,11 +189,13 @@ impl CalcWindow {
 
         let cw = Rc::new(Self {
             window,
-            equation: RefCell::new(equation),
+            equation: Rc::new(RefCell::new(equation)),
             display,
             info_label,
             history_list,
+            history_search,
             history_revealer,
+            history_toggle: hist_btn.clone(),
             pads,
             mode: RefCell::new(cfg.mode),
             status_bar: status,
@@ -187,30 +206,40 @@ impl CalcWindow {
             reveal_menubar,
         });
 
+        {
+            let saved = history::load();
+            if !saved.is_empty() {
+                cw.equation.borrow_mut().replace_history(saved);
+            }
+        }
+
         cw.pads.set_mode(cfg.mode.as_str());
         install_actions(&cw);
         wire_pads(&cw);
         wire_display(&cw);
         wire_history_toggle(&cw, &hist_btn);
+        wire_history_search(&cw);
         wire_inverse(&cw);
+        cw.refresh_history();
 
         {
             let cw_weak = Rc::downgrade(&cw);
             cw.window.connect_close_request(move |win| {
-                if !win.is_maximized() && !win.is_fullscreen() {
-                    let w = win.width();
-                    let h = win.height();
-                    if w > 0 && h > 0 {
-                        let mut cfg = config::load();
-                        cfg.window_width = w;
-                        cfg.window_height = h;
-                        if let Some(cw) = cw_weak.upgrade() {
+                if let Some(cw) = cw_weak.upgrade() {
+                    history::save(&cw.equation.borrow().history);
+                    if !win.is_maximized() && !win.is_fullscreen() {
+                        let w = win.width();
+                        let h = win.height();
+                        if w > 0 && h > 0 {
+                            let mut cfg = config::load();
+                            cfg.window_width = w;
+                            cfg.window_height = h;
                             cfg.mode = *cw.mode.borrow();
                             cfg.angle_unit = cw.equation.borrow().angle;
                             cfg.base = cw.equation.borrow().base;
                             cfg.word_size = cw.equation.borrow().word_size;
+                            config::save(&cfg);
                         }
-                        config::save(&cfg);
                     }
                 }
                 glib::Propagation::Proceed
@@ -258,15 +287,29 @@ impl CalcWindow {
         while let Some(row) = self.history_list.row_at_index(0) {
             self.history_list.remove(&row);
         }
+        let needle = self.history_search.text().to_lowercase();
         let eq = self.equation.borrow();
-        for entry in eq.history.iter().rev().take(40) {
-            let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let mut shown = 0usize;
+        for entry in eq.history.iter().rev() {
+            if !needle.is_empty() {
+                let hay = format!("{} {}", entry.equation, entry.answer).to_lowercase();
+                if !hay.contains(&needle) {
+                    continue;
+                }
+            }
+            let row_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
             row_box.add_css_class("history-entry");
             row_box.set_margin_start(8);
             row_box.set_margin_end(8);
             row_box.set_margin_top(2);
             row_box.set_margin_bottom(2);
 
+            let stamp = gtk::Label::new(Some(&history::format_stamp(entry.at)));
+            stamp.add_css_class("dim-label");
+            stamp.add_css_class("history-stamp");
+            stamp.set_xalign(0.0);
+
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             let eq_lbl = gtk::Label::new(Some(&entry.equation));
             eq_lbl.add_css_class("equation-label");
             eq_lbl.set_hexpand(true);
@@ -280,15 +323,23 @@ impl CalcWindow {
             ans_lbl.add_css_class("answer-label");
             ans_lbl.set_xalign(1.0);
 
-            row_box.append(&eq_lbl);
-            row_box.append(&eq_sym);
-            row_box.append(&ans_lbl);
+            line.append(&eq_lbl);
+            line.append(&eq_sym);
+            line.append(&ans_lbl);
+            row_box.append(&stamp);
+            row_box.append(&line);
             attach_history_context_menu(&row_box, &entry.equation, &entry.answer);
+            attach_history_reuse(&row_box, &self.display, &self.equation, &entry.answer);
             self.history_list.append(&row_box);
+            shown += 1;
+            if shown >= 500 {
+                break;
+            }
         }
-        if !eq.history.is_empty() {
-            self.history_revealer.set_reveal_child(true);
-        }
+    }
+
+    fn persist_history(&self) {
+        history::save(&self.equation.borrow().history);
     }
 
     fn set_mode(&self, mode: CalcMode) {
@@ -335,6 +386,7 @@ impl CalcWindow {
         }
         self.sync_display();
         if matches!(action, BtnAction::Solve) {
+            self.persist_history();
             self.refresh_history();
         }
     }
@@ -360,9 +412,43 @@ fn wire_inverse(cw: &Rc<CalcWindow>) {
 
 fn wire_history_toggle(cw: &Rc<CalcWindow>, btn: &gtk::ToggleButton) {
     let revealer = cw.history_revealer.clone();
+    let search = cw.history_search.clone();
     btn.connect_toggled(move |tog| {
-        revealer.set_reveal_child(tog.is_active());
+        let open = tog.is_active();
+        revealer.set_reveal_child(open);
+        if open {
+            search.grab_focus();
+        }
     });
+}
+
+fn wire_history_search(cw: &Rc<CalcWindow>) {
+    let weak = Rc::downgrade(cw);
+    cw.history_search.connect_search_changed(move |_| {
+        if let Some(cw) = weak.upgrade() {
+            cw.refresh_history();
+        }
+    });
+}
+
+fn attach_history_reuse(
+    row: &gtk::Box,
+    display: &gtk::Entry,
+    equation: &Rc<RefCell<Equation>>,
+    answer: &str,
+) {
+    let gesture = gtk::GestureClick::new();
+    gesture.set_button(1);
+    let answer = answer.to_string();
+    let display = display.clone();
+    let equation = Rc::clone(equation);
+    gesture.connect_released(move |_, _, _, _| {
+        equation.borrow_mut().set_text(answer.clone());
+        display.set_text(&answer);
+        display.set_position(answer.chars().count() as i32);
+        display.grab_focus();
+    });
+    row.add_controller(gesture);
 }
 
 fn wire_display(cw: &Rc<CalcWindow>) {
@@ -422,6 +508,13 @@ fn install_actions(cw: &Rc<CalcWindow>) {
     });
     add_win_action(cw, "clear", |cw| {
         cw.handle_action(BtnAction::Clear);
+    });
+    add_win_action(cw, "clear-history", |cw| {
+        cw.equation.borrow_mut().clear_history();
+        cw.persist_history();
+        cw.refresh_history();
+        cw.history_search.set_text("");
+        cw.history_toggle.set_active(false);
     });
     add_win_action(cw, "solve", |cw| {
         cw.handle_action(BtnAction::Solve);
@@ -674,6 +767,14 @@ fn build_menu_model() -> (gio::Menu, gtk_theme::IconMenu) {
     icons.append_submenu(&menu, "_Word", &word, "view-list-symbolic");
 
     gtk_theme::append_profile_menu(&menu, "win.theme");
+
+    let history_menu = gio::Menu::new();
+    icons.append_action(
+        &history_menu,
+        "Clear History",
+        "win.clear-history",
+    );
+    icons.append_submenu(&menu, "H_istory", &history_menu, "document-open-recent-symbolic");
 
     let help = gio::Menu::new();
     icons.append_action(&help, "Keyboard Shortcuts", "app.shortcuts");

@@ -10,7 +10,7 @@ Created by Kevin Hinds
 - Trig / hyperbolic / inverse, logs, roots, factorial, `%`, `mod`
 - Bitwise ops, hex/bin/oct literals (`0x`, `0b`, `0o`), `twos`, `bswap`
 - Angle units (degrees / radians / gradians), number base, word size
-- History tape, undo/redo, `ans`, constants `π` `e` `τ` `φ`
+- History tape (persisted under `~/.config/gtk-apps/gtk-calc/history.json`), search, undo/redo, `ans`, constants `π` `e` `τ` `φ`
 - Optional TOML config and CSS theming
 - CLI solve: `gtk-calc --solve '2+3×4'`
 
@@ -92,6 +92,11 @@ sudo install -Dm755 target/release/gtk-calc /usr/local/bin/gtk-calc
 Copy [`examples/config.toml`](examples/config.toml) to
 `~/.config/gtk-apps/gtk-calc/config.toml`. Optional CSS:
 `~/.config/gtk-apps/gtk-calc/style.css`.
+
+Successful calculations are appended to
+`~/.config/gtk-apps/gtk-calc/history.json` (up to 10 000 entries) so history
+survives restarts. Open the History toggle to search past work; **Clear History**
+is in the app menu.
 
 ## Not yet ported
 

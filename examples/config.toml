@@ -1,4 +1,6 @@
-# ~/.config/gtk-calc/config.toml
+# ~/.config/gtk-apps/gtk-calc/config.toml
+#
+# Calculation history is stored separately in history.json in this same folder.
 
 # Angle unit for trig functions: "degrees", "radians", or "gradians"
 angle_unit = "degrees"

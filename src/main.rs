@@ -11,6 +11,7 @@ mod buttons;
 mod config;
 mod engine;
 mod equation;
+mod history;
 mod window;
 
 use std::cell::RefCell;
@@ -139,6 +140,10 @@ fn load_css() {
         }
         .history-entry .answer-label {
             font-weight: bold;
+        }
+        .history-entry .history-stamp {
+            font-size: 0.75em;
+            padding-bottom: 1px;
         }
         .statusbar {
             border-top: 1px solid alpha(currentColor, 0.12);

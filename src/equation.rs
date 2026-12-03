@@ -2,12 +2,16 @@
 //!
 //! Tracks the current expression text, undo/redo, last answer, and solve.
 
+use chrono::{DateTime, Local};
+
 use crate::engine::{self, format_number, AngleUnit, CalcError, EvalContext};
+use crate::history;
 
 #[derive(Debug, Clone)]
 pub struct HistoryEntry {
     pub equation: String,
     pub answer: String,
+    pub at: DateTime<Local>,
 }
 
 #[derive(Debug)]
@@ -143,9 +147,11 @@ impl Equation {
         self.history.push(HistoryEntry {
             equation: expr.to_string(),
             answer: formatted.clone(),
+            at: Local::now(),
         });
-        if self.history.len() > 100 {
-            self.history.remove(0);
+        if self.history.len() > history::MAX_ENTRIES {
+            let drop_n = self.history.len() - history::MAX_ENTRIES;
+            self.history.drain(0..drop_n);
         }
         self.push_undo();
         self.ans = result;
@@ -154,6 +160,18 @@ impl Equation {
         self.just_solved = true;
         self.status.clear();
         Ok(formatted)
+    }
+
+    pub fn replace_history(&mut self, entries: Vec<HistoryEntry>) {
+        self.history = entries;
+        if self.history.len() > history::MAX_ENTRIES {
+            let drop_n = self.history.len() - history::MAX_ENTRIES;
+            self.history.drain(0..drop_n);
+        }
+    }
+
+    pub fn clear_history(&mut self) {
+        self.history.clear();
     }
 
     pub fn undo(&mut self) {
